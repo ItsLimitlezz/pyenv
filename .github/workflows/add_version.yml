@@ -1,10 +1,8 @@
 name: Add versions
 
 on:
-  workflow_dispatch: {}
-  schedule:
-    # Every N hours
-    - cron: '25 */4 * * *'
+  push:
+    branches: [test-add-versions]
 
 permissions:
   contents: write
@@ -12,7 +10,6 @@ permissions:
 
 jobs:
   check:
-    if: github.repository_owner == 'pyenv'
     runs-on: ubuntu-slim
     permissions:
       contents: read
@@ -107,17 +104,10 @@ jobs:
           path: ${{ runner.temp }}/patches
       - run: git apply "$RUNNER_TEMP/patches/${{ matrix.flavor }}"
 
-      # https://github.com/peter-evans/create-pull-request/blob/main/docs/concepts-guidelines.md#authenticating-with-github-app-generated-tokens
-      - name: Generate Github token
-        uses: actions/create-github-app-token@v3
-        id: generate-token
-        with:
-          app-id: ${{ vars.PYENV_BOT_APP_ID }}
-          private-key: ${{ secrets.PYENV_BOT_PRIVATE_KEY }}
       - name: Create Pull Request
         uses: peter-evans/create-pull-request@v8
         with:
           branch: ${{ matrix.branch_name }}
           title: ${{ matrix.pr_name }}
           commit-message: ${{ matrix.pr_name }}
-          token: ${{ steps.generate-token.outputs.token }}
+          token: ${{ github.token }}

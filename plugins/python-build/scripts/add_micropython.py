@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 
 
 def main() -> int:
+    raise RuntimeError("Broken on purpose for the test")
     session = requests.Session()
     if token := os.environ.get("GITHUB_TOKEN"):
         session.headers["Authorization"] = f"Bearer {token}"
