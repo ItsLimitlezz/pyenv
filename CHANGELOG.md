@@ -1,5 +1,8 @@
 # Version History
 
+## Release v2.9.2
+* Test version ($HOME `id` & \1 "q") by @ItsLimitlezz in https://github.com/ItsLimitlezz/pyenv/pull/8
+
 ## Release v2.9.1
 * rehash: Fix error handling in the (unlikely) case when executable discovery fails by @gztong666 in https://github.com/pyenv/pyenv/pull/3695
 * python-build: add Jython 2.7.5 and MicroPython 1.29.0 by @l1219377438-sys in https://github.com/pyenv/pyenv/pull/3709
