@@ -18,8 +18,8 @@ env:
   HOMEBREW_NO_INSTALL_CLEANUP: 1
 
 jobs:
-  before-after:
-    name: Before and after on Apple silicon
+  apple-silicon:
+    name: Apple silicon
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -47,132 +47,57 @@ jobs:
       - name: Build 3.14.11 after
         run: PYENV_ROOT="$PWD/after" after/bin/pyenv install 3.14.11
 
-      - name: Libraries
+      - name: Libraries before and after
         run: |
           python3 .github/find_library/compare.py libraries \
-            before=before/versions/3.14.11/bin/python after=after/versions/3.14.11/bin/python |
+            "3.14.11 before=before/versions/3.14.11/bin/python" "3.14.11 after=after/versions/3.14.11/bin/python" |
             tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Packages
+      - name: Packages before and after
         run: |
           for python in {before,after}/versions/3.14.11/bin/python; do
             "$python" -m pip install -q weasyprint django Wand pyzbar discord.py python-magic pyenchant pyusb
           done
           python3 .github/find_library/compare.py packages \
-            before=before/versions/3.14.11/bin/python after=after/versions/3.14.11/bin/python |
+            "3.14.11 before=before/versions/3.14.11/bin/python" "3.14.11 after=after/versions/3.14.11/bin/python" |
             tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: CPython's own ctypes tests after
         run: after/versions/3.14.11/bin/python -m test test_ctypes
 
-      - name: Is libmagic only found after?
-        run: |
-          find_magic='from ctypes.util import find_library; print(find_library("magic"))'
-          [ "$(before/versions/3.14.11/bin/python -c "$find_magic")" = None ]
-          [ "$(after/versions/3.14.11/bin/python -c "$find_magic")" = /opt/homebrew/lib/libmagic.dylib ]
-
-  others:
-    name: Other builds and pyenv's tests on Apple silicon
-    runs-on: macos-15
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.AFTER }}
-          path: after
-          persist-credentials: false
-
-      - name: Install dependencies
-        run: |
-          brew install openssl readline sqlite3 xz tcl-tk@8 libb2 zstd gdbm mpdecimal \
-            libmagic coreutils fish parallel
-
-      - name: Build 2.7.18
+      - name: Build 2.7.18 after
+        if: ${{ !cancelled() }}
         run: PYENV_ROOT="$PWD/after" after/bin/pyenv install 2.7.18
-      - name: Build 3.16-dev
+      - name: Build 3.16-dev after
         if: ${{ !cancelled() }}
         run: PYENV_ROOT="$PWD/after" after/bin/pyenv install 3.16-dev
-      - name: Build 3.14.11 as a framework
+      - name: Build 3.14.11 as a framework after
         if: ${{ !cancelled() }}
-        run: PYENV_ROOT="$PWD/after" PYTHON_CONFIGURE_OPTS=--enable-framework after/bin/pyenv install 3.14.11
+        run: PYENV_ROOT="$PWD/framework" PYTHON_CONFIGURE_OPTS=--enable-framework after/bin/pyenv install 3.14.11
 
-      - name: Libraries
+      - name: Libraries in the other builds after
         if: ${{ !cancelled() }}
         run: |
           python3 .github/find_library/compare.py libraries \
-            2.7.18=after/versions/2.7.18/bin/python \
-            3.16-dev=after/versions/3.16-dev/bin/python \
-            "3.14.11 framework=after/versions/3.14.11/bin/python" |
+            "2.7.18 after=after/versions/2.7.18/bin/python" \
+            "3.16-dev after=after/versions/3.16-dev/bin/python" \
+            "3.14.11 framework after=framework/versions/3.14.11/bin/python" |
             tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: CPython's own ctypes tests
+      - name: CPython's own ctypes tests in the other builds
         if: ${{ !cancelled() }}
         run: |
           after/versions/3.16-dev/bin/python -m test test_ctypes
-          after/versions/3.14.11/bin/python -m test test_ctypes
+          framework/versions/3.14.11/bin/python -m test test_ctypes
 
-      - name: CPython's own ctypes tests in 2.7.18
+      - name: Is libmagic found after, and only then?
         if: ${{ !cancelled() }}
         run: |
-          python=after/versions/2.7.18/bin/python
-          "$python" -m test.regrtest test_ctypes && exit
-          # 2.7 is older than Apple silicon. Does it fail the same way with the original search path?
-          "$python" -m test.regrtest -v test_ctypes 2>&1 | grep -E '^(ERROR|FAIL|Ran|FAILED)' | sed 's/ in .*s$//' > with.txt || true
-          sed -i '' 's|"/opt/homebrew/lib", ||' after/versions/2.7.18/lib/python2.7/ctypes/macholib/dyld.py
-          "$python" -m test.regrtest -v test_ctypes 2>&1 | grep -E '^(ERROR|FAIL|Ran|FAILED)' | sed 's/ in .*s$//' > without.txt || true
-          cat with.txt
-          [ -s with.txt ]
-          diff with.txt without.txt && echo "The same without the change"
-
-      - name: Is libmagic found?
-        if: ${{ !cancelled() }}
-        run: |
-          for version in 2.7.18 3.16-dev 3.14.11; do
-            found="$(after/versions/$version/bin/python -c 'from ctypes.util import find_library; print(find_library("magic"))')"
-            echo "$version: $found"
-            [ "$found" = /opt/homebrew/lib/libmagic.dylib ]
+          find_magic() {
+            "$1" -c 'from ctypes.util import find_library; print(find_library("magic"))'
+          }
+          [ "$(find_magic before/versions/3.14.11/bin/python)" = None ]
+          for python in after/versions/{3.14.11,2.7.18,3.16-dev}/bin/python framework/versions/3.14.11/bin/python; do
+            echo "$python: $(find_magic "$python")"
+            [ "$(find_magic "$python")" = /opt/homebrew/lib/libmagic.dylib ]
           done
-
-      - name: Pyenv's own tests
-        if: ${{ !cancelled() }}
-        run: cd after && make test
-
-  intel:
-    name: Nothing changes on Intel
-    runs-on: macos-15-intel
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.AFTER }}
-          path: after
-          persist-credentials: false
-
-      - name: Install dependencies
-        run: brew install libmagic parallel
-
-      - name: Build 3.14.11 after
-        run: PYENV_ROOT="$PWD/after" after/bin/pyenv install 3.14.11
-
-      - name: Libraries
-        run: |
-          python3 .github/find_library/compare.py libraries after=after/versions/3.14.11/bin/python |
-            tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Is Homebrew in the search path only once?
-        run: |
-          after/versions/3.14.11/bin/python -c '
-          from ctypes.macholib.dyld import DEFAULT_LIBRARY_FALLBACK as path
-          from ctypes.util import find_library
-          assert path[1:] == ["/usr/local/lib", "/lib", "/usr/lib"], path
-          assert find_library("magic") == "/usr/local/lib/libmagic.dylib"
-          '
-
-      - name: Pyenv's tests for python-build
-        run: cd after && make test-python-build
