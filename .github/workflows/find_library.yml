@@ -1,0 +1,139 @@
+name: find_library on Apple silicon
+
+on:
+  push:
+    branches: ["try/mac-libs*"]
+
+permissions:
+  contents: read
+
+env:
+  HOMEBREW_NO_INSTALL_UPGRADE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: macos-15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 3.14.11, before (master)
+            version: 3.14.11
+            ref: d6a923f58d9485b3302df1a9dafa1364cca30d41
+            expected: None
+            packages: true
+          - name: 3.14.11, after
+            version: 3.14.11
+            ref: 9f260acf8ee53967a08a70593b685a2ccb463c91
+            expected: /opt/homebrew/lib/libmagic.dylib
+            packages: true
+          - name: 3.14.11 as a framework, after
+            version: 3.14.11
+            ref: 9f260acf8ee53967a08a70593b685a2ccb463c91
+            expected: /opt/homebrew/lib/libmagic.dylib
+            configure: --enable-framework
+            bats: true
+          - name: 2.7.18, after
+            version: 2.7.18
+            ref: 9f260acf8ee53967a08a70593b685a2ccb463c91
+            expected: /opt/homebrew/lib/libmagic.dylib
+    env:
+      PYENV_ROOT: ${{ github.workspace }}
+      PYTHON_CONFIGURE_OPTS: ${{ matrix.configure }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+
+      - name: Install libmagic and Python's dependencies with Homebrew
+        run: brew install openssl readline sqlite3 xz tcl-tk@8 libb2 zstd gdbm mpdecimal libmagic
+
+      - name: Install the libraries that the packages below need with Homebrew
+        if: matrix.packages
+        run: brew install gdal imagemagick zbar opus pango enchant libusb
+
+      - name: Build Python
+        run: |
+          if ! bin/pyenv install ${{ matrix.version }}; then
+            tail -150 "${TMPDIR:-/tmp}"/python-build*.log
+            exit 1
+          fi
+          echo "$PYENV_ROOT/versions/${{ matrix.version }}/bin" >> "$GITHUB_PATH"
+
+      - name: Look for libraries
+        run: |
+          cat > "$RUNNER_TEMP/look.py" <<'EOF'
+          from __future__ import print_function
+          import platform
+          import sys
+          from ctypes import CDLL
+          from ctypes.macholib import dyld
+          from ctypes.util import find_library
+
+          print("### Python %s, macOS %s, %s" % (sys.version.split()[0], platform.mac_ver()[0], platform.machine()))
+          print("\n%s\n\n```\n%s\n```\n" % (dyld.__file__, "\n".join(dyld.DEFAULT_LIBRARY_FALLBACK)))
+          print("| Library | `find_library()` | |\n|---|---|---|")
+          for name in ("magic", "gdal", "geos_c", "MagickWand-7.Q16HDRI", "zbar", "opus", "gobject-2.0",
+                       "enchant-2", "usb-1.0", "c", "z", "sqlite3", "ncurses", "curl", "xml2", "iconv", "crypto"):
+              path = find_library(name)
+              loads = ""
+              if path and path.startswith("/opt/homebrew/"):
+                  CDLL(path)
+                  loads = "loads"
+              print("| %s | %s | %s |" % (name, path, loads))
+          EOF
+          python "$RUNNER_TEMP/look.py" | tee -a "$GITHUB_STEP_SUMMARY"
+          ls -l "$(python -c 'import os.path; from ctypes.macholib import dyld; print(os.path.dirname(dyld.__file__))')"
+
+      - name: Try packages that load such libraries
+        if: matrix.packages
+        run: |
+          python -m pip install -q weasyprint django Wand pyzbar discord.py python-magic pyenchant pyusb
+          cat > "$RUNNER_TEMP/packages.py" <<'EOF'
+          import subprocess
+          import sys
+
+          print("\n| Package | Result |\n|---|---|")
+          for name, code in (
+              ("WeasyPrint", "import weasyprint; print(weasyprint.HTML(string='<p>Hi').write_pdf()[:8])"),
+              ("GeoDjango", "from django.contrib.gis.geos import Point; print(Point(1, 2).wkt)"),
+              ("Wand", "from wand.version import MAGICK_VERSION; print(MAGICK_VERSION)"),
+              ("pyzbar", "import pyzbar.pyzbar; print('imported')"),
+              ("discord.py voice", "from discord import opus; print(opus.Encoder())"),
+              ("python-magic", "import magic; print(magic.from_buffer(b'%PDF-1.4'))"),
+              ("pyenchant", "import enchant; print(enchant.get_enchant_version())"),
+              ("pyusb", "from usb.backend import libusb1; print(libusb1.get_backend())"),
+              ("crypto", "from ctypes import *; from ctypes.util import find_library as f; print(CDLL(f('crypto')))"),
+          ):
+              p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+              text = (p.stdout if p.returncode == 0 else p.stderr).strip() or "no output"
+              print("| %s | %s: %s |" % (name, "OK" if p.returncode == 0 else "exit code %d" % p.returncode,
+                                         text.splitlines()[-1][:200].replace("|", "/")))
+          EOF
+          python "$RUNNER_TEMP/packages.py" | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m pip list
+
+      - name: CPython's own ctypes tests
+        run: python -m test test_ctypes || python -m test.regrtest test_ctypes
+
+      - name: What Homebrew's own Python does
+        run: |
+          for python in /opt/homebrew/bin/python3.[0-9]*[0-9]; do
+            "$python" -c 'import sys; from ctypes.macholib import dyld; print(sys.version.split()[0], dyld.DEFAULT_LIBRARY_FALLBACK)'
+          done
+
+      - name: Pyenv's tests for the build step, with macOS's sed
+        if: matrix.bats
+        run: |
+          bash --version | head -1
+          BATS_FILE_FILTER=build.bats make test-python-build
+
+      - name: Is libmagic found as expected?
+        run: |
+          found="$(python -c 'from ctypes.util import find_library; print(find_library("magic"))')"
+          echo "found: $found, expected: ${{ matrix.expected }}"
+          [ "$found" = "${{ matrix.expected }}" ]
