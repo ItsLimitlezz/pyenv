@@ -93,11 +93,14 @@ jobs:
       - name: Build 2.7.18
         run: PYENV_ROOT="$PWD/after" after/bin/pyenv install 2.7.18
       - name: Build 3.16-dev
+        if: ${{ !cancelled() }}
         run: PYENV_ROOT="$PWD/after" after/bin/pyenv install 3.16-dev
       - name: Build 3.14.11 as a framework
+        if: ${{ !cancelled() }}
         run: PYENV_ROOT="$PWD/after" PYTHON_CONFIGURE_OPTS=--enable-framework after/bin/pyenv install 3.14.11
 
       - name: Libraries
+        if: ${{ !cancelled() }}
         run: |
           python3 .github/find_library/compare.py libraries \
             2.7.18=after/versions/2.7.18/bin/python \
@@ -106,11 +109,13 @@ jobs:
             tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: CPython's own ctypes tests
+        if: ${{ !cancelled() }}
         run: |
           after/versions/3.16-dev/bin/python -m test test_ctypes
           after/versions/3.14.11/bin/python -m test test_ctypes
 
       - name: CPython's own ctypes tests in 2.7.18
+        if: ${{ !cancelled() }}
         run: |
           python=after/versions/2.7.18/bin/python
           "$python" -m test.regrtest test_ctypes && exit
@@ -123,6 +128,7 @@ jobs:
           diff with.txt without.txt && echo "The same without the change"
 
       - name: Is libmagic found?
+        if: ${{ !cancelled() }}
         run: |
           for version in 2.7.18 3.16-dev 3.14.11; do
             found="$(after/versions/$version/bin/python -c 'from ctypes.util import find_library; print(find_library("magic"))')"
@@ -131,7 +137,8 @@ jobs:
           done
 
       - name: Pyenv's own tests
-        run: make -C after test
+        if: ${{ !cancelled() }}
+        run: cd after && make test
 
   intel:
     name: Nothing changes on Intel
@@ -168,4 +175,4 @@ jobs:
           '
 
       - name: Pyenv's tests for python-build
-        run: make -C after test-python-build
+        run: cd after && make test-python-build
