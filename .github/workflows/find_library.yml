@@ -1,4 +1,4 @@
-name: find_library on Apple silicon
+name: find_library() with Homebrew
 
 on:
   push:
@@ -7,133 +7,165 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 env:
+  BEFORE: d6a923f58d9485b3302df1a9dafa1364cca30d41  # master
+  AFTER: 9f260acf8ee53967a08a70593b685a2ccb463c91
   HOMEBREW_NO_INSTALL_UPGRADE: 1
   HOMEBREW_NO_INSTALL_CLEANUP: 1
 
 jobs:
-  build:
-    name: ${{ matrix.name }}
+  before-after:
+    name: Before and after on Apple silicon
     runs-on: macos-15
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: 3.14.11, before (master)
-            version: 3.14.11
-            ref: d6a923f58d9485b3302df1a9dafa1364cca30d41
-            expected: None
-            packages: true
-          - name: 3.14.11, after
-            version: 3.14.11
-            ref: 9f260acf8ee53967a08a70593b685a2ccb463c91
-            expected: /opt/homebrew/lib/libmagic.dylib
-            packages: true
-          - name: 3.14.11 as a framework, after
-            version: 3.14.11
-            ref: 9f260acf8ee53967a08a70593b685a2ccb463c91
-            expected: /opt/homebrew/lib/libmagic.dylib
-            configure: --enable-framework
-            bats: true
-          - name: 2.7.18, after
-            version: 2.7.18
-            ref: 9f260acf8ee53967a08a70593b685a2ccb463c91
-            expected: /opt/homebrew/lib/libmagic.dylib
-    env:
-      PYENV_ROOT: ${{ github.workspace }}
-      PYTHON_CONFIGURE_OPTS: ${{ matrix.configure }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BEFORE }}
+          path: before
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.AFTER }}
+          path: after
           persist-credentials: false
 
-      - name: Install libmagic and Python's dependencies with Homebrew
-        run: brew install openssl readline sqlite3 xz tcl-tk@8 libb2 zstd gdbm mpdecimal libmagic
-
-      - name: Install the libraries that the packages below need with Homebrew
-        if: matrix.packages
-        run: brew install gdal imagemagick zbar opus pango enchant libusb
-
-      - name: Build Python
+      - name: Install dependencies
         run: |
-          if ! bin/pyenv install ${{ matrix.version }}; then
-            tail -150 "${TMPDIR:-/tmp}"/python-build*.log
-            exit 1
-          fi
-          echo "$PYENV_ROOT/versions/${{ matrix.version }}/bin" >> "$GITHUB_PATH"
+          brew install openssl readline sqlite3 xz tcl-tk@8 libb2 zstd gdbm mpdecimal \
+            libmagic gdal imagemagick zbar opus pango enchant libusb
 
-      - name: Look for libraries
+      - name: Build 3.14.11 before
+        run: PYENV_ROOT="$PWD/before" before/bin/pyenv install 3.14.11
+      - name: Build 3.14.11 after
+        run: PYENV_ROOT="$PWD/after" after/bin/pyenv install 3.14.11
+
+      - name: Libraries
         run: |
-          cat > "$RUNNER_TEMP/look.py" <<'EOF'
-          from __future__ import print_function
-          import platform
-          import sys
-          from ctypes import CDLL
-          from ctypes.macholib import dyld
-          from ctypes.util import find_library
+          python3 .github/find_library/compare.py libraries \
+            before=before/versions/3.14.11/bin/python after=after/versions/3.14.11/bin/python |
+            tee -a "$GITHUB_STEP_SUMMARY"
 
-          print("### Python %s, macOS %s, %s" % (sys.version.split()[0], platform.mac_ver()[0], platform.machine()))
-          print("\n%s\n\n```\n%s\n```\n" % (dyld.__file__, "\n".join(dyld.DEFAULT_LIBRARY_FALLBACK)))
-          print("| Library | `find_library()` | |\n|---|---|---|")
-          for name in ("magic", "gdal", "geos_c", "MagickWand-7.Q16HDRI", "zbar", "opus", "gobject-2.0",
-                       "enchant-2", "usb-1.0", "c", "z", "sqlite3", "ncurses", "curl", "xml2", "iconv", "crypto"):
-              path = find_library(name)
-              loads = ""
-              if path and path.startswith("/opt/homebrew/"):
-                  CDLL(path)
-                  loads = "loads"
-              print("| %s | %s | %s |" % (name, path, loads))
-          EOF
-          python "$RUNNER_TEMP/look.py" | tee -a "$GITHUB_STEP_SUMMARY"
-          ls -l "$(python -c 'import os.path; from ctypes.macholib import dyld; print(os.path.dirname(dyld.__file__))')"
-
-      - name: Try packages that load such libraries
-        if: matrix.packages
+      - name: Packages
         run: |
-          python -m pip install -q weasyprint django Wand pyzbar discord.py python-magic pyenchant pyusb
-          cat > "$RUNNER_TEMP/packages.py" <<'EOF'
-          import subprocess
-          import sys
+          for python in {before,after}/versions/3.14.11/bin/python; do
+            "$python" -m pip install -q weasyprint django Wand pyzbar discord.py python-magic pyenchant pyusb
+          done
+          python3 .github/find_library/compare.py packages \
+            before=before/versions/3.14.11/bin/python after=after/versions/3.14.11/bin/python |
+            tee -a "$GITHUB_STEP_SUMMARY"
 
-          print("\n| Package | Result |\n|---|---|")
-          for name, code in (
-              ("WeasyPrint", "import weasyprint; print(weasyprint.HTML(string='<p>Hi').write_pdf()[:8])"),
-              ("GeoDjango", "from django.contrib.gis.geos import Point; print(Point(1, 2).wkt)"),
-              ("Wand", "from wand.version import MAGICK_VERSION; print(MAGICK_VERSION)"),
-              ("pyzbar", "import pyzbar.pyzbar; print('imported')"),
-              ("discord.py voice", "from discord import opus; print(opus.Encoder())"),
-              ("python-magic", "import magic; print(magic.from_buffer(b'%PDF-1.4'))"),
-              ("pyenchant", "import enchant; print(enchant.get_enchant_version())"),
-              ("pyusb", "from usb.backend import libusb1; print(libusb1.get_backend())"),
-              ("crypto", "from ctypes import *; from ctypes.util import find_library as f; print(CDLL(f('crypto')))"),
-          ):
-              p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
-              text = (p.stdout if p.returncode == 0 else p.stderr).strip() or "no output"
-              print("| %s | %s: %s |" % (name, "OK" if p.returncode == 0 else "exit code %d" % p.returncode,
-                                         text.splitlines()[-1][:200].replace("|", "/")))
-          EOF
-          python "$RUNNER_TEMP/packages.py" | tee -a "$GITHUB_STEP_SUMMARY"
-          python -m pip list
+      - name: CPython's own ctypes tests after
+        run: after/versions/3.14.11/bin/python -m test test_ctypes
+
+      - name: Is libmagic only found after?
+        run: |
+          find_magic='from ctypes.util import find_library; print(find_library("magic"))'
+          [ "$(before/versions/3.14.11/bin/python -c "$find_magic")" = None ]
+          [ "$(after/versions/3.14.11/bin/python -c "$find_magic")" = /opt/homebrew/lib/libmagic.dylib ]
+
+  others:
+    name: Other builds and pyenv's tests on Apple silicon
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.AFTER }}
+          path: after
+          persist-credentials: false
+
+      - name: Install dependencies
+        run: |
+          brew install openssl readline sqlite3 xz tcl-tk@8 libb2 zstd gdbm mpdecimal \
+            libmagic coreutils fish parallel
+
+      - name: Build 2.7.18
+        run: PYENV_ROOT="$PWD/after" after/bin/pyenv install 2.7.18
+      - name: Build 3.16-dev
+        run: PYENV_ROOT="$PWD/after" after/bin/pyenv install 3.16-dev
+      - name: Build 3.14.11 as a framework
+        run: PYENV_ROOT="$PWD/after" PYTHON_CONFIGURE_OPTS=--enable-framework after/bin/pyenv install 3.14.11
+
+      - name: Libraries
+        run: |
+          python3 .github/find_library/compare.py libraries \
+            2.7.18=after/versions/2.7.18/bin/python \
+            3.16-dev=after/versions/3.16-dev/bin/python \
+            "3.14.11 framework=after/versions/3.14.11/bin/python" |
+            tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: CPython's own ctypes tests
-        run: python -m test test_ctypes || python -m test.regrtest test_ctypes
-
-      - name: What Homebrew's own Python does
         run: |
-          for python in /opt/homebrew/bin/python3.[0-9]*[0-9]; do
-            "$python" -c 'import sys; from ctypes.macholib import dyld; print(sys.version.split()[0], dyld.DEFAULT_LIBRARY_FALLBACK)'
+          after/versions/3.16-dev/bin/python -m test test_ctypes
+          after/versions/3.14.11/bin/python -m test test_ctypes
+
+      - name: CPython's own ctypes tests in 2.7.18
+        run: |
+          python=after/versions/2.7.18/bin/python
+          "$python" -m test.regrtest test_ctypes && exit
+          # 2.7 is older than Apple silicon. Does it fail the same way with the original search path?
+          "$python" -m test.regrtest -v test_ctypes 2>&1 | grep -E '^(ERROR|FAIL|Ran|FAILED)' | sed 's/ in .*s$//' > with.txt || true
+          sed -i '' 's|"/opt/homebrew/lib", ||' after/versions/2.7.18/lib/python2.7/ctypes/macholib/dyld.py
+          "$python" -m test.regrtest -v test_ctypes 2>&1 | grep -E '^(ERROR|FAIL|Ran|FAILED)' | sed 's/ in .*s$//' > without.txt || true
+          cat with.txt
+          [ -s with.txt ]
+          diff with.txt without.txt && echo "The same without the change"
+
+      - name: Is libmagic found?
+        run: |
+          for version in 2.7.18 3.16-dev 3.14.11; do
+            found="$(after/versions/$version/bin/python -c 'from ctypes.util import find_library; print(find_library("magic"))')"
+            echo "$version: $found"
+            [ "$found" = /opt/homebrew/lib/libmagic.dylib ]
           done
 
-      - name: Pyenv's tests for the build step, with macOS's sed
-        if: matrix.bats
-        run: |
-          bash --version | head -1
-          BATS_FILE_FILTER=build.bats make test-python-build
+      - name: Pyenv's own tests
+        run: make -C after test
 
-      - name: Is libmagic found as expected?
+  intel:
+    name: Nothing changes on Intel
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.AFTER }}
+          path: after
+          persist-credentials: false
+
+      - name: Install dependencies
+        run: brew install libmagic parallel
+
+      - name: Build 3.14.11 after
+        run: PYENV_ROOT="$PWD/after" after/bin/pyenv install 3.14.11
+
+      - name: Libraries
         run: |
-          found="$(python -c 'from ctypes.util import find_library; print(find_library("magic"))')"
-          echo "found: $found, expected: ${{ matrix.expected }}"
-          [ "$found" = "${{ matrix.expected }}" ]
+          python3 .github/find_library/compare.py libraries after=after/versions/3.14.11/bin/python |
+            tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Is Homebrew in the search path only once?
+        run: |
+          after/versions/3.14.11/bin/python -c '
+          from ctypes.macholib.dyld import DEFAULT_LIBRARY_FALLBACK as path
+          from ctypes.util import find_library
+          assert path[1:] == ["/usr/local/lib", "/lib", "/usr/lib"], path
+          assert find_library("magic") == "/usr/local/lib/libmagic.dylib"
+          '
+
+      - name: Pyenv's tests for python-build
+        run: make -C after test-python-build
