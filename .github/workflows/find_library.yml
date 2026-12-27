@@ -12,92 +12,86 @@ defaults:
     shell: bash
 
 env:
-  BEFORE: d6a923f58d9485b3302df1a9dafa1364cca30d41  # master
-  AFTER: 9f260acf8ee53967a08a70593b685a2ccb463c91
   HOMEBREW_NO_INSTALL_UPGRADE: 1
   HOMEBREW_NO_INSTALL_CLEANUP: 1
+  BEFORE: before/versions/3.14.11/bin/python
+  AFTER: after/versions/3.14.11/bin/python
 
 jobs:
   apple-silicon:
-    name: Apple silicon
-    runs-on: macos-15
-    timeout-minutes: 25
+    name: Apple silicon, ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/checkout@v7
+      - name: Check out master
+        uses: actions/checkout@v7
         with:
-          ref: ${{ env.BEFORE }}
+          repository: pyenv/pyenv
+          ref: 6b667d719a63dc382bb50d9dddfb7fba1131013f
           path: before
           persist-credentials: false
-      - uses: actions/checkout@v7
+      - name: Check out master with the pull request
+        uses: actions/checkout@v7
         with:
-          ref: ${{ env.AFTER }}
+          repository: pyenv/pyenv
+          ref: refs/pull/3768/merge
+          fetch-depth: 2
           path: after
           persist-credentials: false
 
       - name: Install dependencies
         run: |
+          git -C before log --oneline -1
+          git -C after log --oneline --graph -3
           brew install openssl readline sqlite3 xz tcl-tk@8 libb2 zstd gdbm mpdecimal \
             libmagic gdal imagemagick zbar opus pango enchant libusb
 
-      - name: Build 3.14.11 before
+      - name: Build 3.14.11 with master
         run: PYENV_ROOT="$PWD/before" before/bin/pyenv install 3.14.11
-      - name: Build 3.14.11 after
+      - name: Build 3.14.11 with the pull request
         run: PYENV_ROOT="$PWD/after" after/bin/pyenv install 3.14.11
 
-      - name: Libraries before and after
+      - name: The switches that both were built with
         run: |
-          python3 .github/find_library/compare.py libraries \
-            "3.14.11 before=before/versions/3.14.11/bin/python" "3.14.11 after=after/versions/3.14.11/bin/python" |
+          for python in "$BEFORE" "$AFTER"; do
+            echo "== $python"
+            "$python" -c 'import sysconfig; print(sysconfig.get_config_var("LDFLAGS"))'
+            otool -l "$python" | grep -A2 LC_RPATH
+          done
+
+      - name: find_library()
+        run: |
+          python3 .github/find_library/compare.py libraries "master=$BEFORE" "pull request=$AFTER" |
             tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Packages before and after
+      - name: Loading by file name
         run: |
-          for python in {before,after}/versions/3.14.11/bin/python; do
+          python3 .github/find_library/compare.py names "master=$BEFORE" "pull request=$AFTER" |
+            tee -a "$GITHUB_STEP_SUMMARY"
+          echo "== where dyld looks:"
+          DYLD_PRINT_SEARCHING=1 "$BEFORE" -c 'import ctypes; ctypes.CDLL("libzbar.dylib")' 2>&1 | grep -A12 '"libzbar.dylib"' | head -20
+
+      - name: Packages
+        run: |
+          for python in "$BEFORE" "$AFTER"; do
             "$python" -m pip install -q weasyprint django Wand pyzbar discord.py python-magic pyenchant pyusb
           done
-          python3 .github/find_library/compare.py packages \
-            "3.14.11 before=before/versions/3.14.11/bin/python" "3.14.11 after=after/versions/3.14.11/bin/python" |
+          python3 .github/find_library/compare.py packages "master=$BEFORE" "pull request=$AFTER" |
             tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: CPython's own ctypes tests after
-        run: after/versions/3.14.11/bin/python -m test test_ctypes
-
-      - name: Build 2.7.18 after
-        if: ${{ !cancelled() }}
-        run: PYENV_ROOT="$PWD/after" after/bin/pyenv install 2.7.18
-      - name: Build 3.16-dev after
-        if: ${{ !cancelled() }}
-        run: PYENV_ROOT="$PWD/after" after/bin/pyenv install 3.16-dev
-      - name: Build 3.14.11 as a framework after
-        if: ${{ !cancelled() }}
-        run: PYENV_ROOT="$PWD/framework" PYTHON_CONFIGURE_OPTS=--enable-framework after/bin/pyenv install 3.14.11
-
-      - name: Libraries in the other builds after
-        if: ${{ !cancelled() }}
+      - name: The two lines from the answer
         run: |
-          python3 .github/find_library/compare.py libraries \
-            "2.7.18 after=after/versions/2.7.18/bin/python" \
-            "3.16-dev after=after/versions/3.16-dev/bin/python" \
-            "3.14.11 framework after=framework/versions/3.14.11/bin/python" |
-            tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: CPython's own ctypes tests in the other builds
-        if: ${{ !cancelled() }}
-        run: |
-          after/versions/3.16-dev/bin/python -m test test_ctypes
-          framework/versions/3.14.11/bin/python -m test test_ctypes
-
-      - name: Is libmagic found after, and only then?
-        if: ${{ !cancelled() }}
-        run: |
-          find_magic() {
-            "$1" -c 'from ctypes.util import find_library; print(find_library("magic"))'
+          find_zbar() {
+            "$1" -c 'from ctypes.util import find_library; print(find_library("zbar"))'
           }
-          [ "$(find_magic before/versions/3.14.11/bin/python)" = None ]
-          for python in after/versions/{3.14.11,2.7.18,3.16-dev}/bin/python framework/versions/3.14.11/bin/python; do
-            echo "$python: $(find_magic "$python")"
-            [ "$(find_magic "$python")" = /opt/homebrew/lib/libmagic.dylib ]
-          done
+          find_zbar "$BEFORE"
+          find_zbar "$AFTER"
+          [ "$(find_zbar "$BEFORE")" = None ]
+          [ "$(find_zbar "$AFTER")" = /opt/homebrew/lib/libzbar.dylib ]

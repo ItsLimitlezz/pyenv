@@ -1,6 +1,6 @@
 """Print a Markdown table of what different Pythons find and load.
 
-usage: compare.py libraries|packages NAME=PYTHON...
+usage: compare.py libraries|names|packages NAME=PYTHON...
 """
 import subprocess
 import sys
@@ -12,6 +12,11 @@ print(path)
 sys.stdout.flush()
 ctypes.CDLL(path)
 """
+LOAD = """
+import ctypes, sys
+ctypes.CDLL(sys.argv[1])
+print("loaded")
+"""
 TABLES = {
     "libraries": [
         ("`sys.version`", "import sys; print(' '.join(sys.version.split()))"),
@@ -21,6 +26,10 @@ TABLES = {
         "magic", "gdal", "geos_c", "MagickWand-7.Q16HDRI", "zbar", "opus", "gobject-2.0", "enchant-2", "usb-1.0",
         # a part of MacOS
         "crypto", "c", "z", "sqlite3", "ncurses", "curl", "xml2", "iconv",
+    )],
+    # loading by file name, without find_library()
+    "names": [("`%s`" % name, LOAD, name) for name in (
+        "libzbar.dylib", "libmagic.dylib", "libopus.dylib", "libgobject-2.0.0.dylib", "libpango-1.0.dylib",
     )],
     "packages": [
         ("GeoDjango", "from django.contrib.gis.geos import Point; print(Point(1, 2).wkt)"),
