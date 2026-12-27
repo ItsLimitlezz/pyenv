@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # roll.sh <client…>: every situation with a real server. Prints one line per check, "BAD" if it isn't as expected
 W=$(mktemp -d); PY=$(command -v python3 || command -v python); mkdir -p $W/www $W/cache; LOG=$W/log; : > $LOG
-$PY "$(dirname "$0")/server.py" $W/www $LOG & S=$!; trap 'kill $S' EXIT; sleep 1
+$PY "$(dirname "$0")/server.py" $W/www $LOG & S=$!; trap 'kill $S' EXIT; for i in $(seq 60); do (: < /dev/tcp/127.0.0.1/8000) 2>/dev/null && break; sleep 1; done
 export PYTHON_BUILD_SKIP_MIRROR=1 TMPDIR=$W PYTHON_BUILD_CURL_OPTS="--retry 0" PYTHON_BUILD_ARIA2_OPTS="--max-tries=1" PYTHON_BUILD_WGET_OPTS="--tries=1"
 F=script-latest.sh; bad=0
 serve() { { echo "echo $1"; head -c 20000 /dev/zero | tr '\0' '#'; echo; } > $W/www/$F; at "$2" $W/www/$F; }

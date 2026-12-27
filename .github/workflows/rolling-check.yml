@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
+        os: [macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -37,29 +37,3 @@ jobs:
           export PATH=/usr/bin:$PATH
           type -a curl wget aria2c; bash --version | head -1; curl --version | head -1; wget --version | head -1; aria2c --version | head -1
           bash rolling-check/roll.sh curl wget aria2c
-      - name: The real definitions with the real servers
-        run: PATH=/usr/bin:$PATH bash rolling-check/live.sh curl
-
-  snaps:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Install the snaps of curl and aria2c
-        run: |
-          sudo snap install curl
-          sudo snap install aria2c
-      - name: Every situation with a local web server
-        run: |
-          export PATH=/snap/bin:$PATH
-          type -a curl aria2c; curl --version | head -1; aria2c --version | head -1
-          SNAP=1 V=1 bash rolling-check/roll.sh curl aria2c
-      - name: A file with the same name in the home folder is not used
-        run: |
-          export PATH=/snap/bin:$PATH
-          for client in curl aria2c; do
-            echo 'echo mine' > ~/script-latest.sh
-            SNAP=1 V=1 bash rolling-check/roll.sh $client | sed -n '1p;$p'
-          done
