@@ -70,6 +70,8 @@ How to do this:
   * Links: they are renamed, too
   * Variables that can be unset: most scripts in `libexec` use `set -u` here but not in rbenv, so they need `${VAR:-}`
 
+To offer a change of ours to them, do the same in a clone of their repository, with the names swapped. For `python-build`, `git format-patch` also needs `--relative=plugins/python-build`.
+
 What not to carry over:
 * Version bumps and the definitions in `share/ruby-build`
 * Anything specific to Ruby, e.g. RubyGems and Bundler (`GEM_HOME`, `rbenv.d/exec/gem-rehash`), JRuby, TruffleRuby, YJIT, libyaml, which OpenSSL to use
